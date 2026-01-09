@@ -213,7 +213,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width = msg.Width
 		m.height = msg.Height
 		m.viewport.Width = msg.Width - 4
-		m.viewport.Height = msg.Height - 12
+		// Increase viewport height to show more content
+		m.viewport.Height = msg.Height - 18
 		return m, nil
 
 	case tickMsg:
@@ -307,16 +308,31 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 		// Viewport navigation
+		var cmd tea.Cmd
 		switch msg.String() {
 		case "up", "k":
-			m.viewport.ScrollUp(1)
+			m.viewport.LineUp(3)
 		case "down", "j":
-			m.viewport.ScrollDown(1)
+			m.viewport.LineDown(3)
 		case "pgup":
 			m.viewport.PageUp()
 		case "pgdown":
 			m.viewport.PageDown()
+		case "home", "g":
+			m.viewport.GotoTop()
+		case "end", "G":
+			m.viewport.GotoBottom()
 		}
+
+		// Also pass key events to viewport for mouse wheel support
+		m.viewport, cmd = m.viewport.Update(msg)
+		cmds = append(cmds, cmd)
+
+	case tea.MouseMsg:
+		// Handle mouse wheel scrolling
+		var cmd tea.Cmd
+		m.viewport, cmd = m.viewport.Update(msg)
+		cmds = append(cmds, cmd)
 	}
 
 	return m, tea.Batch(cmds...)
@@ -399,23 +415,6 @@ func (m Model) View() string {
 	output.WriteString(m.theme.Secondary.Render(banner))
 	output.WriteString("\n\n")
 
-	// ASCII Video Preview (if enabled and loaded)
-	if m.config.ShowPreview && m.previewLoaded && m.asciiPreview != "" {
-		previewTitle := m.theme.Info.Render("━━━ Video Preview ━━━")
-		output.WriteString(previewTitle)
-		output.WriteString("\n")
-		preview := m.asciiPreview
-		if m.width > 0 && m.width < 100 {
-			preview = TruncateASCII(preview, m.width-4)
-		}
-		output.WriteString(m.theme.Secondary.Render(preview))
-		output.WriteString("\n\n")
-	} else if m.config.ShowPreview && !m.previewLoaded && !m.done {
-		loadingPreview := m.theme.Secondary.Render("⏳ Loading video preview...")
-		output.WriteString(loadingPreview)
-		output.WriteString("\n\n")
-	}
-
 	// Progress bar
 	if m.config.ShowProgress && !m.done {
 		progressBar := CreateProgressBar(m.progress, 50)
@@ -433,6 +432,23 @@ func (m Model) View() string {
 	// Scrollable log viewport
 	output.WriteString(m.viewport.View())
 	output.WriteString("\n\n")
+
+	// ASCII Video Preview at the end (if enabled and loaded)
+	if m.config.ShowPreview && m.previewLoaded && m.asciiPreview != "" {
+		previewTitle := m.theme.Info.Render("━━━ Video Preview ━━━")
+		output.WriteString(previewTitle)
+		output.WriteString("\n")
+		preview := m.asciiPreview
+		if m.width > 0 && m.width < 100 {
+			preview = TruncateASCII(preview, m.width-4)
+		}
+		output.WriteString(m.theme.Secondary.Render(preview))
+		output.WriteString("\n\n")
+	} else if m.config.ShowPreview && !m.previewLoaded && !m.done {
+		loadingPreview := m.theme.Secondary.Render("⏳ Loading video preview...")
+		output.WriteString(loadingPreview)
+		output.WriteString("\n\n")
+	}
 
 	// Status line
 	if !m.done {
