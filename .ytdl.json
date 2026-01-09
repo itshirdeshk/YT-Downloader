@@ -1,0 +1,14 @@
+{
+  "theme": "neon",
+  "logo": "theme",
+  "show_progress": true,
+  "show_confetti": true,
+  "max_log_lines": 40,
+  "animate_success": true,
+  "color_messages": true,
+  "output_dir": "",
+  "default_quality": "720p",
+  "default_bitrate": "192k",
+  "enable_queue": false,
+  "max_concurrent": 1
+}
