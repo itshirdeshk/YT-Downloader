@@ -12,6 +12,9 @@ type Config struct {
 	Logo           string `json:"logo"`            // neon, cyber, minimal, retro, block, random
 	ShowProgress   bool   `json:"show_progress"`   // Show real-time progress
 	ShowConfetti   bool   `json:"show_confetti"`   // Show confetti on success
+	ShowPreview    bool   `json:"show_preview"`    // Show ASCII video preview
+	PreviewWidth   int    `json:"preview_width"`   // Width of ASCII preview
+	PreviewHeight  int    `json:"preview_height"`  // Height of ASCII preview
 	MaxLogLines    int    `json:"max_log_lines"`   // Maximum log lines to display
 	AnimateSuccess bool   `json:"animate_success"` // Animate success messages
 	ColorMessages  bool   `json:"color_messages"`  // Color-code log messages
@@ -29,6 +32,9 @@ func DefaultConfig() *Config {
 		Logo:           "theme", // Changed from "random" to "theme" to prevent flickering
 		ShowProgress:   true,
 		ShowConfetti:   true,
+		ShowPreview:    true, // Show ASCII video preview
+		PreviewWidth:   60,   // Width of preview in characters
+		PreviewHeight:  20,   // Height of preview in characters
 		MaxLogLines:    40,
 		AnimateSuccess: true,
 		ColorMessages:  true,

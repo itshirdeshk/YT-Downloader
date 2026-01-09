@@ -1,9 +1,7 @@
 package tui
 
 import (
-	"bufio"
 	"fmt"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -19,6 +17,8 @@ import (
 type tickMsg struct{}
 type doneMsg struct{ err error }
 type progressMsg struct{ line string }
+type outputMsg struct{ line string }
+type previewMsg struct{ preview string }
 
 // LogEntry represents a colored log message
 type LogEntry struct {
@@ -34,6 +34,7 @@ type Model struct {
 	done           bool
 	err            error
 	ytArgs         []string
+	videoURL       string // Store video URL for preview fetching
 	progress       int
 	theme          Theme
 	config         *config.Config
@@ -42,7 +43,10 @@ type Model struct {
 	animationFrame int
 	width          int
 	height         int
-	selectedLogo   string // Store logo at initialization to prevent flickering
+	selectedLogo   string            // Store logo at initialization to prevent flickering
+	eventChan      chan engine.Event // Channel for receiving download events
+	asciiPreview   string            // ASCII art preview of video thumbnail
+	previewLoaded  bool              // Whether preview has been loaded
 }
 
 var steps = []string{
@@ -82,25 +86,51 @@ func New(args []string, cfg *config.Config) Model {
 		selectedLogo = GetLogoByName(cfg.Logo)
 	}
 
+	// For narrow terminals, use compact logo
+	logoWidth := GetMaxLineWidth(selectedLogo)
+	if logoWidth > 70 {
+		selectedLogo = GetCompactLogo()
+	}
+
+	// Extract video URL from args
+	videoURL := ""
+	for _, arg := range args {
+		if strings.Contains(arg, "youtube.com") || strings.Contains(arg, "youtu.be") {
+			videoURL = arg
+			break
+		}
+	}
+
 	return Model{
-		spinner:      s,
-		ytArgs:       args,
-		logs:         []LogEntry{},
-		theme:        theme,
-		config:       cfg,
-		viewport:     vp,
-		width:        80,
-		height:       24,
-		selectedLogo: selectedLogo,
+		spinner:       s,
+		ytArgs:        args,
+		videoURL:      videoURL,
+		logs:          []LogEntry{},
+		theme:         theme,
+		config:        cfg,
+		viewport:      vp,
+		width:         80,
+		height:        24,
+		selectedLogo:  selectedLogo,
+		eventChan:     make(chan engine.Event, 100),
+		asciiPreview:  "",
+		previewLoaded: false,
 	}
 }
 
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(
+	cmds := []tea.Cmd{
 		m.spinner.Tick,
 		tick(),
-		runYTDLPWithProgress(m.ytArgs),
-	)
+		m.startDownload(),
+	}
+
+	// Load ASCII preview if enabled and we have a video URL
+	if m.config.ShowPreview && m.videoURL != "" {
+		cmds = append(cmds, m.loadPreview())
+	}
+
+	return tea.Batch(cmds...)
 }
 
 func tick() tea.Cmd {
@@ -109,35 +139,69 @@ func tick() tea.Cmd {
 	})
 }
 
-// runYTDLPWithProgress runs yt-dlp and streams output for progress parsing
-func runYTDLPWithProgress(args []string) tea.Cmd {
+// startDownload initiates the download process
+func (m Model) startDownload() tea.Cmd {
 	return func() tea.Msg {
-		// Add progress template to args
-		progressArgs := append([]string{"--newline", "--progress"}, args...)
+		// Add progress flags for better output
+		progressArgs := append([]string{"--newline", "--no-colors"}, m.ytArgs...)
 
-		cmd := exec.Command("yt-dlp", progressArgs...)
+		// Start engine in background
+		go engine.Run(progressArgs, m.eventChan)
 
-		stdout, err := cmd.StdoutPipe()
-		if err != nil {
-			return doneMsg{err}
+		// Return command to listen for events
+		return m.waitForEvent()()
+	}
+}
+
+// waitForEvent waits for the next event from yt-dlp
+func (m Model) waitForEvent() tea.Cmd {
+	return func() tea.Msg {
+		event, ok := <-m.eventChan
+		if !ok {
+			return doneMsg{nil}
 		}
 
-		if err := cmd.Start(); err != nil {
-			return doneMsg{err}
+		if event.Done {
+			return doneMsg{event.Err}
 		}
 
-		// Read output line by line
-		scanner := bufio.NewScanner(stdout)
-		go func() {
-			for scanner.Scan() {
-				line := scanner.Text()
-				// Send progress updates (this would need proper channel handling)
-				_ = line
+		return outputMsg{line: event.Line}
+	}
+}
+
+// loadPreview loads the ASCII preview of the video thumbnail
+func (m Model) loadPreview() tea.Cmd {
+	return func() tea.Msg {
+		if m.videoURL == "" {
+			return previewMsg{preview: ""}
+		}
+
+		// Adjust preview dimensions for narrow terminals
+		previewWidth := m.config.PreviewWidth
+		previewHeight := m.config.PreviewHeight
+		if m.width > 0 && m.width < 100 {
+			previewWidth = m.width - 10
+			if previewWidth < 30 {
+				previewWidth = 30
 			}
-		}()
+			previewHeight = (previewHeight * previewWidth) / m.config.PreviewWidth
+		}
 
-		err = cmd.Wait()
-		return doneMsg{err}
+		// Fetch and convert thumbnail to ASCII
+		preview, err := FetchVideoPreview(
+			m.videoURL,
+			previewWidth,
+			previewHeight,
+		)
+
+		if err != nil {
+			// Return empty preview on error
+			return previewMsg{preview: ""}
+		}
+
+		// Add border to preview
+		bordered := CreateASCIIBorder(preview, previewWidth)
+		return previewMsg{preview: bordered}
 	}
 }
 
@@ -168,19 +232,44 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		return m, tick()
 
-	case progressMsg:
+	case outputMsg:
 		// Parse progress from yt-dlp output
 		if percent, ok := engine.ParseProgress(msg.line); ok {
 			m.progress = percent
 		}
 
 		// Add interesting log messages
+		if strings.Contains(msg.line, "Downloading") ||
+			strings.Contains(msg.line, "[download]") ||
+			strings.Contains(msg.line, "ETA") {
+			m.addLog(msg.line, "info")
+		} else if strings.Contains(msg.line, "ERROR") || strings.Contains(msg.line, "error") {
+			m.addLog(msg.line, "error")
+		} else if strings.Contains(msg.line, "WARNING") || strings.Contains(msg.line, "warning") {
+			m.addLog(msg.line, "warning")
+		}
+
+		// Continue listening for more events
+		return m, m.waitForEvent()
+
+	case progressMsg:
+		// Legacy support - handle old progress messages
+		if percent, ok := engine.ParseProgress(msg.line); ok {
+			m.progress = percent
+		}
+
 		if strings.Contains(msg.line, "Downloading") {
 			m.addLog(msg.line, "info")
 		} else if strings.Contains(msg.line, "ERROR") {
 			m.addLog(msg.line, "error")
 		}
 
+		return m, nil
+
+	case previewMsg:
+		// Store the ASCII preview
+		m.asciiPreview = msg.preview
+		m.previewLoaded = true
 		return m, nil
 
 	case spinner.TickMsg:
@@ -293,14 +382,39 @@ func (m Model) View() string {
 	var output strings.Builder
 
 	// Logo (use stored logo to prevent flickering)
-	styledLogo := m.theme.Primary.Render(m.selectedLogo)
+	logo := m.selectedLogo
+	if m.width > 0 && m.width < 100 {
+		logo = TruncateASCII(logo, m.width-4)
+	}
+	styledLogo := m.theme.Primary.Render(logo)
 	output.WriteString(styledLogo)
 	output.WriteString("\n")
 
 	// Banner
-	banner := CreateBanner("YouTube Downloader", 50)
+	bannerWidth := 50
+	if m.width > 0 && m.width < 60 {
+		bannerWidth = m.width - 10
+	}
+	banner := CreateBanner("YouTube Downloader", bannerWidth)
 	output.WriteString(m.theme.Secondary.Render(banner))
 	output.WriteString("\n\n")
+
+	// ASCII Video Preview (if enabled and loaded)
+	if m.config.ShowPreview && m.previewLoaded && m.asciiPreview != "" {
+		previewTitle := m.theme.Info.Render("━━━ Video Preview ━━━")
+		output.WriteString(previewTitle)
+		output.WriteString("\n")
+		preview := m.asciiPreview
+		if m.width > 0 && m.width < 100 {
+			preview = TruncateASCII(preview, m.width-4)
+		}
+		output.WriteString(m.theme.Secondary.Render(preview))
+		output.WriteString("\n\n")
+	} else if m.config.ShowPreview && !m.previewLoaded && !m.done {
+		loadingPreview := m.theme.Secondary.Render("⏳ Loading video preview...")
+		output.WriteString(loadingPreview)
+		output.WriteString("\n\n")
+	}
 
 	// Progress bar
 	if m.config.ShowProgress && !m.done {
