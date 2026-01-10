@@ -48,7 +48,7 @@ var audioCmd = &cobra.Command{
 			}, ytArgs...)
 		}
 
-		err := tui.StartWithConfig(ytArgs, cfg)
+		_, err := tui.StartWithConfig(ytArgs, cfg)
 		if err != nil {
 			os.Exit(1)
 		}

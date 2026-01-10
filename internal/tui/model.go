@@ -47,6 +47,7 @@ type Model struct {
 	eventChan      chan engine.Event // Channel for receiving download events
 	asciiPreview   string            // ASCII art preview of video thumbnail
 	previewLoaded  bool              // Whether preview has been loaded
+	downloadedFile string            // Path to downloaded file
 }
 
 var steps = []string{
@@ -237,6 +238,44 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Parse progress from yt-dlp output
 		if percent, ok := engine.ParseProgress(msg.line); ok {
 			m.progress = percent
+		}
+
+		// Capture downloaded file path - try multiple patterns
+		if strings.Contains(msg.line, "has already been downloaded") {
+			// Pattern: [download] <file> has already been downloaded
+			parts := strings.Split(msg.line, " has already been downloaded")
+			if len(parts) > 0 {
+				// Remove [download] prefix
+				filePath := strings.TrimPrefix(parts[0], "[download]")
+				filePath = strings.TrimSpace(filePath)
+				if filePath != "" {
+					m.downloadedFile = filePath
+				}
+			}
+		} else if strings.Contains(msg.line, "[download] Destination:") {
+			// Pattern: [download] Destination: <file>
+			m.downloadedFile = strings.TrimPrefix(msg.line, "[download] Destination:")
+			m.downloadedFile = strings.TrimSpace(m.downloadedFile)
+		} else if strings.Contains(msg.line, "Merging formats into") {
+			// Pattern: [Merger] Merging formats into "<file>"
+			parts := strings.Split(msg.line, "\"")
+			if len(parts) >= 2 {
+				m.downloadedFile = parts[1]
+			}
+		} else if strings.Contains(msg.line, "[download] 100%") {
+			// Pattern: [download] 100% of <size> in <time>
+			// Store last mentioned file if we see 100%
+		} else if strings.HasPrefix(msg.line, "[download]") && strings.Contains(msg.line, ".") {
+			// Try to extract filename from any [download] line that contains a file extension
+			// This is a fallback pattern
+			parts := strings.Fields(msg.line)
+			for _, part := range parts {
+				if strings.Contains(part, ".mp4") || strings.Contains(part, ".mkv") ||
+					strings.Contains(part, ".webm") || strings.Contains(part, ".avi") {
+					m.downloadedFile = part
+					break
+				}
+			}
 		}
 
 		// Add interesting log messages
@@ -476,18 +515,25 @@ func (m Model) View() string {
 }
 
 // Start starts the TUI with configuration
-func Start(args []string) error {
+func Start(args []string) (string, error) {
 	cfg, _ := config.LoadConfig()
 	return StartWithConfig(args, cfg)
 }
 
-// StartWithConfig starts the TUI with explicit configuration
-func StartWithConfig(args []string, cfg *config.Config) error {
+// StartWithConfig starts the TUI with explicit configuration and returns downloaded file path
+func StartWithConfig(args []string, cfg *config.Config) (string, error) {
+	model := New(args, cfg)
 	p := tea.NewProgram(
-		New(args, cfg),
+		model,
 		tea.WithAltScreen(),
 		tea.WithMouseCellMotion(),
 	)
-	_, err := p.Run()
-	return err
+	finalModel, err := p.Run()
+
+	// Extract downloaded file path from final model
+	if m, ok := finalModel.(Model); ok {
+		return m.downloadedFile, err
+	}
+
+	return "", err
 }

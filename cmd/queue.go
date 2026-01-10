@@ -55,7 +55,7 @@ var queueCmd = &cobra.Command{
 
 			fmt.Printf("\n⏳ Processing %d/%d\n", i+1, len(args))
 
-			err := tui.StartWithConfig(job.Args, cfg)
+			_, err := tui.StartWithConfig(job.Args, cfg)
 			if err != nil {
 				fmt.Printf("❌ Failed: %v\n", err)
 				failed++
