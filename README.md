@@ -4,7 +4,7 @@ A fast, simple, and **visually stunning** CLI-based YouTube downloader written i
 
 **Supports:**
 
-- 🎥 Video downloads (with quality control)
+- 🎥 Video downloads (with quality control) (also 30s video preview in ASCII Art)
 - 🎵 Audio-only downloads (MP3 with bitrate selection)
 - 📁 Custom output directories
 - 🎨 **Multiple themes (Neon, Cyber, Dark)**
@@ -18,7 +18,7 @@ A fast, simple, and **visually stunning** CLI-based YouTube downloader written i
 ## ✨ Features
 
 ### Core Features
-- Download YouTube videos in selected quality (360p / 720p / 1080p)
+- Download YouTube videos in selected quality (360p / 480p /720p / 1080p)
 - Download audio only as MP3
 - Control audio bitrate (128k / 192k / 320k)
 - Custom output directory
